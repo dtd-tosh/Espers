@@ -375,9 +375,19 @@ void VRX_Simulate_Retarget()
 {
     // Perform retarget simulation
     TerminalFactor *= TerminalAverage;
+    if (TerminalFactor < 1) {
+        TerminalFactor = 1;
+    }
     difficultyfactor = TerminalFactor;
+    if (difficultyfactor < 1) {
+        difficultyfactor = 1;
+    }
     bnOld.SetCompact(BlockVelocityType->nBits);
-    bnNew = bnOld / difficultyfactor;
+    if (difficultyfactor > 0) {
+        bnNew = bnOld / difficultyfactor;
+    } else {
+        bnNew = bnOld;
+    }
     bnNew *= 10000;
     // Reset TerminalFactor for actual retarget
     TerminalFactor = 10000;
@@ -569,6 +579,11 @@ unsigned int VRX_Retarget(const CBlockIndex* pindexLast, bool fProofOfStake)
 
 unsigned int GetNextTargetRequired(const CBlockIndex* pindexLast, bool fProofOfStake)
 {
+    // Fast unfreeze rule for block 1178279 PoW
+    if (pindexLast && pindexLast->nHeight == 1178278 && !fProofOfStake)
+    {
+        return Params().ProofOfWorkLimit().GetCompact();
+    }
     /* DarkGravityWave v3 retarget difficulty runs until block 667350 */
     if(pindexBest->nHeight < VELOCITY_TDIFF)
     {

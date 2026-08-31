@@ -376,17 +376,29 @@ Value getworkex(const Array& params, bool fHelp)
             ((unsigned int*)pdata)[i] = ByteReverse(((unsigned int*)pdata)[i]);
 
         // Get saved block
-        if (!mapNewBlock.count(pdata->hashMerkleRoot))
+        CBlock* pblock = NULL;
+        if (mapNewBlock.count(pdata->hashMerkleRoot))
+            pblock = mapNewBlock[pdata->hashMerkleRoot].first;
+        else if (!vNewBlock.empty())
+            pblock = vNewBlock.back();
+        else
             return false;
-        CBlock* pblock = mapNewBlock[pdata->hashMerkleRoot].first;
 
         pblock->nTime = pdata->nTime;
         pblock->nNonce = pdata->nNonce;
 
-        if(coinbase.size() == 0)
-            pblock->vtx[0].vin[0].scriptSig = mapNewBlock[pdata->hashMerkleRoot].second;
+        if (coinbase.size() == 0)
+        {
+            if (mapNewBlock.count(pdata->hashMerkleRoot))
+                pblock->vtx[0].vin[0].scriptSig = mapNewBlock[pdata->hashMerkleRoot].second;
+        }
         else
-            CDataStream(coinbase, SER_NETWORK, PROTOCOL_VERSION) >> pblock->vtx[0]; // FIXME - HACK!
+        {
+            CTransaction txNew;
+            CDataStream ssCb(coinbase, SER_NETWORK, PROTOCOL_VERSION);
+            ssCb >> txNew;
+            pblock->vtx[0] = txNew;
+        }
 
         pblock->hashMerkleRoot = pblock->BuildMerkleTree();
 

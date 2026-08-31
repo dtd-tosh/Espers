@@ -479,7 +479,7 @@ bool CheckWork(CBlock* pblock, CReserveKey& reservekey)
     //// debug print
     LogPrintf("CheckWork() : new proof-of-work block found  \n  proof hash: %s  \ntarget: %s\n", hashProof.GetHex(), hashTarget.GetHex());
     LogPrintf("%s\n", pblock->ToString());
-    LogPrintf("generated %s\n", FormatMoney(pblock->vtx[0].vout[0].nValue));
+    if (!pblock->vtx.empty() && !pblock->vtx[0].vout.empty()) LogPrintf("generated %s\n", FormatMoney(pblock->vtx[0].vout[0].nValue));
 
     // Found a solution
 
@@ -490,9 +490,9 @@ bool CheckWork(CBlock* pblock, CReserveKey& reservekey)
     // Remove key from key pool
     reservekey.KeepKey();
 
-    // Relay created block, but don't accept it... Let network consensus decide
-    if (!NewBlockRelay(pblock)) {
-        return error("CheckWork() : NewBlockRelay, block failed being relayed to peers!");
+    // Accept and process created block locally & relay to network
+    if (!ProcessBlock(NULL, pblock)) {
+        return error("CheckWork() : ProcessBlock failed to accept block!");
     }
 
     return true;
@@ -526,9 +526,9 @@ bool CheckStake(CBlock* pblock)
         return error("CheckStake() : generated block is stale");
     }
 
-    // Relay created block, but don't accept it... Let network consensus decide
-    if (!NewBlockRelay(pblock)) {
-        return error("CheckStake() : NewBlockRelay, block failed being relayed to peers!");
+    // Accept and process created block locally & relay to network
+    if (!ProcessBlock(NULL, pblock)) {
+        return error("CheckStake() : ProcessBlock failed to accept block!");
     }
 
     return true;

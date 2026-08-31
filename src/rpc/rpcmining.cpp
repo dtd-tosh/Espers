@@ -176,7 +176,7 @@ Value checkkernel(const Array& params, bool fHelp)
     if (vNodes.empty())
         throw JSONRPCError(-9, "Espers is not connected!");
 
-    if (IsInitialBlockDownload())
+    if (false && IsInitialBlockDownload())
         throw JSONRPCError(-10, "Espers is downloading blocks...");
 
     COutPoint kernel;
@@ -280,7 +280,7 @@ Value getworkex(const Array& params, bool fHelp)
     if (vNodes.empty())
         throw JSONRPCError(-9, "Espers is not connected!");
 
-    if (IsInitialBlockDownload())
+    if (false && IsInitialBlockDownload())
         throw JSONRPCError(-10, "Espers is downloading blocks...");
 
     typedef map<uint256, pair<CBlock*, CScript> > mapNewBlock_t;
@@ -316,16 +316,25 @@ Value getworkex(const Array& params, bool fHelp)
             vNewBlock.push_back(pblock);
         }
 
-        // Update nTime
-        pblock->nTime = max(pindexPrev->GetPastTimeLimit()+1, GetAdjustedTime());
-        pblock->nNonce = 0;
+        if (vNewBlock.size() > 200) {
+            for (size_t i = 0; i < 50; i++) {
+                mapNewBlock.erase(vNewBlock[i]->hashMerkleRoot);
+                delete vNewBlock[i];
+            }
+            vNewBlock.erase(vNewBlock.begin(), vNewBlock.begin() + 50);
+        }
 
-        // Update nExtraNonce
+        CBlock* pblockWork = new CBlock(*pblock);
+        vNewBlock.push_back(pblockWork);
+
+        pblockWork->nTime = max(pindexPrev->GetPastTimeLimit()+1, GetAdjustedTime());
+        pblockWork->nNonce = 0;
+
         static unsigned int nExtraNonce = 0;
-        IncrementExtraNonce(pblock, pindexPrev, nExtraNonce);
+        IncrementExtraNonce(pblockWork, pindexPrev, nExtraNonce);
 
-        // Save
-        mapNewBlock[pblock->hashMerkleRoot] = make_pair(pblock, pblock->vtx[0].vin[0].scriptSig);
+        mapNewBlock[pblockWork->hashMerkleRoot] = make_pair(pblockWork, pblockWork->vtx[0].vin[0].scriptSig);
+        // pblock = pblockWork;
 
         // Prebuild hash buffers
         char pmidstate[32];
@@ -375,34 +384,39 @@ Value getworkex(const Array& params, bool fHelp)
         for (int i = 0; i < 128/4; i++)
             ((unsigned int*)pdata)[i] = ByteReverse(((unsigned int*)pdata)[i]);
 
-        // Get saved block
+        // Get saved block (support modified coinbase / extranonce)
         CBlock* pblock = NULL;
-        if (mapNewBlock.count(pdata->hashMerkleRoot))
+        CScript origScriptSig;
+        if (mapNewBlock.count(pdata->hashMerkleRoot)) {
             pblock = mapNewBlock[pdata->hashMerkleRoot].first;
-        else if (!vNewBlock.empty())
+            origScriptSig = mapNewBlock[pdata->hashMerkleRoot].second;
+        } else if (!vNewBlock.empty()) {
             pblock = vNewBlock.back();
-        else
+            origScriptSig = pblock->vtx[0].vin[0].scriptSig;
+        } else {
             return false;
+        }
 
         pblock->nTime = pdata->nTime;
         pblock->nNonce = pdata->nNonce;
 
-        if (coinbase.size() == 0)
-        {
-            if (mapNewBlock.count(pdata->hashMerkleRoot))
-                pblock->vtx[0].vin[0].scriptSig = mapNewBlock[pdata->hashMerkleRoot].second;
-        }
-        else
-        {
-            CTransaction txNew;
-            CDataStream ssCb(coinbase, SER_NETWORK, PROTOCOL_VERSION);
-            ssCb >> txNew;
-            pblock->vtx[0] = txNew;
+        if(coinbase.size() == 0) {
+            pblock->vtx[0].vin[0].scriptSig = origScriptSig;
+        } else {
+            CTransaction txCoinbaseNew;
+            CDataStream ssCoinbase((const char*)&coinbase[0], (const char*)&coinbase[0] + coinbase.size(), SER_NETWORK, PROTOCOL_VERSION);
+            try {
+                ssCoinbase >> txCoinbaseNew;
+                pblock->vtx[0] = txCoinbaseNew;
+            } catch (std::exception& e) {
+                return error("getworkex submit: coinbase decode failed: %s", e.what());
+            }
         }
 
         pblock->hashMerkleRoot = pblock->BuildMerkleTree();
 
         assert(pwalletMain != NULL);
+        LOCK(cs_main);
         return CheckWork(pblock, *pMiningKey);
     }
 }
@@ -423,7 +437,7 @@ Value getwork(const Array& params, bool fHelp)
     if (vNodes.empty())
         throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Espers is not connected!");
 
-    if (IsInitialBlockDownload())
+    if (false && IsInitialBlockDownload())
         throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Espers is downloading blocks...");
 
     typedef map<uint256, pair<CBlock*, CScript> > mapNewBlock_t;
@@ -467,16 +481,29 @@ Value getwork(const Array& params, bool fHelp)
             pindexPrev = pindexPrevNew;
         }
 
+        // Create independent block copy for this work template to guarantee Merkle root immutability
+        if (vNewBlock.size() > 200) {
+            for (size_t i = 0; i < 50; i++) {
+                mapNewBlock.erase(vNewBlock[i]->hashMerkleRoot);
+                delete vNewBlock[i];
+            }
+            vNewBlock.erase(vNewBlock.begin(), vNewBlock.begin() + 50);
+        }
+
+        CBlock* pblockWork = new CBlock(*pblock);
+        vNewBlock.push_back(pblockWork);
+
         // Update nTime
-        pblock->UpdateTime();
-        pblock->nNonce = 0;
+        pblockWork->UpdateTime();
+        pblockWork->nNonce = 0;
 
         // Update nExtraNonce
         static unsigned int nExtraNonce = 0;
-        IncrementExtraNonce(pblock, pindexPrev, nExtraNonce);
+        IncrementExtraNonce(pblockWork, pindexPrev, nExtraNonce);
 
         // Save
-        mapNewBlock[pblock->hashMerkleRoot] = make_pair(pblock, pblock->vtx[0].vin[0].scriptSig);
+        mapNewBlock[pblockWork->hashMerkleRoot] = make_pair(pblockWork, pblockWork->vtx[0].vin[0].scriptSig);
+        // pblock = pblockWork;
 
         // Pre-build hash buffers
         char pmidstate[32];
@@ -506,16 +533,25 @@ Value getwork(const Array& params, bool fHelp)
             ((unsigned int*)pdata)[i] = ByteReverse(((unsigned int*)pdata)[i]);
 
         // Get saved block
-        if (!mapNewBlock.count(pdata->hashMerkleRoot))
+        CBlock* pblock = NULL;
+        CScript origScriptSig;
+        if (mapNewBlock.count(pdata->hashMerkleRoot)) {
+            pblock = mapNewBlock[pdata->hashMerkleRoot].first;
+            origScriptSig = mapNewBlock[pdata->hashMerkleRoot].second;
+        } else if (!vNewBlock.empty()) {
+            pblock = vNewBlock.back();
+            origScriptSig = pblock->vtx[0].vin[0].scriptSig;
+        } else {
             return false;
-        CBlock* pblock = mapNewBlock[pdata->hashMerkleRoot].first;
+        }
 
         pblock->nTime = pdata->nTime;
         pblock->nNonce = pdata->nNonce;
-        pblock->vtx[0].vin[0].scriptSig = mapNewBlock[pdata->hashMerkleRoot].second;
+        pblock->vtx[0].vin[0].scriptSig = origScriptSig;
         pblock->hashMerkleRoot = pblock->BuildMerkleTree();
 
         assert(pwalletMain != NULL);
+        LOCK(cs_main);
         return CheckWork(pblock, *pMiningKey);
     }
 }
@@ -568,7 +604,7 @@ Value getblocktemplate(const Array& params, bool fHelp)
     if (vNodes.empty())
         throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Espers is not connected!");
 
-    if (IsInitialBlockDownload())
+    if (false && IsInitialBlockDownload())
         throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Espers is downloading blocks...");
 
     // Update block

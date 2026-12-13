@@ -503,9 +503,6 @@ bool CheckStake(CBlock* pblock)
     uint256 proofHash = 0, hashTarget = 0;
     uint256 hashBlock = pblock->GetHash();
 
-    // Set submitted block height
-    nSubmitHeight = pindexBest->nHeight;
-
     // Ensure block is proof-of-stake
     if (!pblock->IsProofOfStake()) {
         return error("CheckStake() : %s is not a proof-of-stake block", hashBlock.GetHex());
@@ -526,10 +523,18 @@ bool CheckStake(CBlock* pblock)
         return error("CheckStake() : generated block is stale");
     }
 
+    // Keep the height of the parent tip this candidate was built on. The tip
+    // may advance inside ProcessBlock when this block is accepted.
+    const int nStakeParentHeight = pindexBest->nHeight;
+
     // Accept and process created block locally & relay to network
     if (!ProcessBlock(NULL, pblock)) {
         return error("CheckStake() : ProcessBlock failed to accept block!");
     }
+
+    // Suppress another attempt at this height only after the block was accepted.
+    // A rejected candidate must leave staking free to retry on the same tip.
+    nSubmitHeight = nStakeParentHeight;
 
     return true;
 }

@@ -38,6 +38,7 @@
 #include "rpcconsole.h"
 #include "core/wallet.h"
 #include "core/main.h"
+#include "consensus/clientversion.h"
 #include "util/init.h"
 #include "ui/ui_interface.h"
 
@@ -508,7 +509,11 @@ void BitcoinGUI::createToolBars()
 
 void BitcoinGUI::setClientModel(ClientModel *clientModel)
 {
-    netLabel->setText("v0.8.9.2");// Version in GUI
+    netLabel->setText(QString("v%1.%2.%3.%4")
+        .arg(CLIENT_VERSION_MAJOR)
+        .arg(CLIENT_VERSION_MINOR)
+        .arg(CLIENT_VERSION_REVISION)
+        .arg(CLIENT_VERSION_BUILD));
     this->clientModel = clientModel;
     if(clientModel)
     {

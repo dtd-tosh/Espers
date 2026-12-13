@@ -166,12 +166,11 @@ bool RollingCheckpoints(int nHeight, CBlockIndex* pindexRequest)
 }
 
 // Factor in TXs for Velocity constraints
-bool tx_Factor(CBlockIndex* prevBlock, CBlock* block)
+bool tx_Factor(CBlockIndex*, CBlock* block)
 {
-    // Define Values
-    int64_t tx_outputs_values = 0;
-    int64_t tx_MapOut_values = 0;
-    int64_t tx_threshold = 0;
+    // Validate transaction inputs available to this candidate block. Do not
+    // compare aggregate outputs with prevBlock->nMoneySupply here: side-branch
+    // indexes may not have had their supply computed by ConnectBlock yet.
     CTxDB txdb("r");
     map<uint256, CTxIndex> mapQueuedChanges;
 
@@ -182,41 +181,18 @@ bool tx_Factor(CBlockIndex* prevBlock, CBlock* block)
         MapPrevTx mapInputs;
         uint256 hashTx = tx.GetHash();
         bool fInvalid = false;
-        // Don't run input checks for coinbase TX
-        if (tx.IsCoinBase()) {
-            tx_outputs_values += tx.GetValueOut();
-        } else {
+        if (!tx.IsCoinBase()) {
             // Ensure we can fetch inputs
             if (!tx.FetchInputs(txdb, mapQueuedChanges, false, true, mapInputs, fInvalid)) {
                 LogPrintf("DENIED: Invalid TX found during FetchInputs\n");
-                return false;
-            }
-            // Authenticate submitted block's TXs
-            tx_MapOut_values = tx.GetValueOut();
-            if(tx_outputs_values + tx_MapOut_values >= 0) {
-                tx_outputs_values += tx_MapOut_values;
-            } else {
-                LogPrintf("DENIED: overflow detected tx_outputs_values + tx.GetValueOut()\n");
                 return false;
             }
         }
         mapQueuedChanges[hashTx] = CTxIndex(CDiskTxPos(1,1,1), tx.vout.size());
     }
 
-    // Set threshold values
-    if(block->IsProofOfStake()) {
-        tx_threshold = GetProofOfStakeReward(0, 0);
-    } else {
-        tx_threshold = GetProofOfWorkReward(prevBlock->nHeight+1, 0);
-    }
-
-    // Ensure input/output sanity of transactions in the block
-    if((prevBlock->nMoneySupply + tx_threshold) < tx_outputs_values)
-    {
-        LogPrintf("DENIED: block contains a tx input that is less that output\n");
-        return false;
-    }
-
+    // ConnectBlock performs authoritative input/output and reward checks with
+    // the candidate branch's actual UTXO view.
     // Return success if we get here
     LogPrintf("CHECK_PASSED: transaction/input factoring has met Velocity constraints\n");
     return true;

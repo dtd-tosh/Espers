@@ -1746,11 +1746,18 @@ bool CBlock::ConnectBlock(CTxDB& txdb, CBlockIndex* pindex)
         // Now that the whole chain is irreversibly beyond that time it is applied to all blocks except the
         // two in the chain that violate it. This prevents exploiting the issue against nodes in their
         // initial block download.
-        CTxIndex txindexOld;
-        if (txdb.ReadTxIndex(hashTx, txindexOld)) {
-            for(CDiskTxPos &pos : txindexOld.vSpent) {
-                if (pos.IsNull()) {
-                    return DoS(100, error("ConnectBlock() : tried to overwrite transaction"));
+        // PoS coinbase marker transactions have one empty, unspendable output.
+        // A duplicate marker cannot overwrite spendable funds, so permit this
+        // narrow case when two valid PoS blocks share the same marker TXID.
+        const bool fEmptyPoSCoinbase = IsProofOfStake() && tx.IsCoinBase() &&
+            tx.vout.size() == 1 && tx.vout[0].IsEmpty();
+        if (!fEmptyPoSCoinbase) {
+            CTxIndex txindexOld;
+            if (txdb.ReadTxIndex(hashTx, txindexOld)) {
+                for(CDiskTxPos &pos : txindexOld.vSpent) {
+                    if (pos.IsNull()) {
+                        return DoS(100, error("ConnectBlock() : tried to overwrite transaction"));
+                    }
                 }
             }
         }
@@ -2550,7 +2557,9 @@ bool CBlock::AcceptBlock()
     if(Velocity_check(nHeight)) {
         // Announce Velocity constraint failure
         if(!Velocity(pindexPrev, this, true)) {
-            return DoS(100, error("AcceptBlock() : Velocity rejected block %d, required parameters not met", nHeight));
+            // Velocity also evaluates branch and local-time context. A rejection
+            // here is not sufficient evidence that the peer is malicious.
+            return DoS(0, error("AcceptBlock() : Velocity rejected block %d, required parameters not met", nHeight));
         }
     }
 
@@ -2920,6 +2929,12 @@ bool CBlock::SignBlock(CWallet& wallet, int64_t nFees)
         {
             if (txCoinStake.nTime >= pindexBest->GetPastTimeLimit()+1)
             {
+                // Include per-block entropy after the required height prefix so
+                // simultaneous PoS blocks cannot share a coinbase TXID.
+                const uint256 hashCoinbaseNonce = GetRandHash();
+                vtx[0].vin[0].scriptSig =
+                    (CScript() << (pindexBest->nHeight + 1) << hashCoinbaseNonce) + COINBASE_FLAGS;
+
                 // make sure coinstake would meet timestamp protocol
                 //    as it would be the same as the block timestamp
                 vtx[0].nTime = nTime = txCoinStake.nTime;

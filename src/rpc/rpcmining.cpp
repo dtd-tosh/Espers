@@ -179,12 +179,8 @@ Value checkkernel(const Array& params, bool fHelp)
     if (false && IsInitialBlockDownload())
         throw JSONRPCError(-10, "Espers is downloading blocks...");
 
-    COutPoint kernel;
-    CBlockIndex* pindexPrev = pindexBest;
-    unsigned int nBits = GetNextTargetRequired(pindexPrev, true);
-    int64_t nTime = GetAdjustedTime();
-    nTime &= ~STAKE_TIMESTAMP_MASK;
-
+    vector<COutPoint> inputsToCheck;
+    inputsToCheck.reserve(inputs.size());
     BOOST_FOREACH(Value& input, inputs)
     {
         const Object& o = input.get_obj();
@@ -203,11 +199,26 @@ Value checkkernel(const Array& params, bool fHelp)
         if (nOutput < 0)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, vout must be positive");
 
-        COutPoint cInput(uint256(txid), nOutput);
-        if (CheckKernel(pindexPrev, nBits, nTime, cInput))
+        inputsToCheck.push_back(COutPoint(uint256(txid), nOutput));
+    }
+
+    COutPoint kernel;
+    int64_t nTime = GetAdjustedTime();
+    nTime &= ~STAKE_TIMESTAMP_MASK;
+    {
+        LOCK(cs_main);
+        CBlockIndex* pindexPrev = pindexBest;
+        if (!pindexPrev)
+            throw JSONRPCError(-10, "Espers has no active chain tip");
+        unsigned int nBits = GetNextTargetRequired(pindexPrev, true);
+
+        BOOST_FOREACH(const COutPoint& cInput, inputsToCheck)
         {
-            kernel = cInput;
-            break;
+            if (CheckKernel(pindexPrev, nBits, nTime, cInput))
+            {
+                kernel = cInput;
+                break;
+            }
         }
     }
 

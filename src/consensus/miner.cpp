@@ -137,8 +137,17 @@ CBlock* CreateNewBlock(CReserveKey& reservekey, bool fProofOfStake, int64_t* pFe
         return NULL;
     }
 
-    CBlockIndex* pindexPrev = pindexBest;
-    int nHeight = pindexPrev->nHeight + 1;
+    CBlockIndex* pindexPrev;
+    int nHeight;
+    unsigned int nBits;
+    {
+        LOCK(cs_main);
+        pindexPrev = pindexBest;
+        if (!pindexPrev)
+            return NULL;
+        nHeight = pindexPrev->nHeight + 1;
+        nBits = GetNextTargetRequired(pindexPrev, fProofOfStake);
+    }
 
     // Create coinbase tx
     CTransaction txNew;
@@ -187,7 +196,7 @@ CBlock* CreateNewBlock(CReserveKey& reservekey, bool fProofOfStake, int64_t* pFe
         ParseMoney(mapArgs["-mintxfee"], nMinTxFee);
     }
 
-    pblock->nBits = GetNextTargetRequired(pindexPrev, fProofOfStake);
+    pblock->nBits = nBits;
 
     // Collect memory pool transactions into the block
     int64_t nFees = 0;
@@ -500,6 +509,8 @@ bool CheckWork(CBlock* pblock, CReserveKey& reservekey)
 
 bool CheckStake(CBlock* pblock)
 {
+    LOCK(cs_main);
+
     uint256 proofHash = 0, hashTarget = 0;
     uint256 hashBlock = pblock->GetHash();
 
@@ -509,7 +520,9 @@ bool CheckStake(CBlock* pblock)
     }
 
     // verify hash target and signature of coinstake tx
-    if (!CheckProofOfStake(mapBlockIndex[pblock->hashPrevBlock], pblock->vtx[1], pblock->nBits, proofHash, hashTarget)) {
+    map<uint256, CBlockIndex*>::const_iterator mi = mapBlockIndex.find(pblock->hashPrevBlock);
+    if (mi == mapBlockIndex.end() || !mi->second ||
+        !CheckProofOfStake(mi->second, pblock->vtx[1], pblock->nBits, proofHash, hashTarget)) {
         return error("CheckStake() : proof-of-stake checking failed");
     }
 
@@ -553,7 +566,22 @@ void ThreadStakeMiner(CWallet *pwallet)
     while (true)
     {
         // Set/Define values
-        int64_t elapsedTime = GetTime() - pindexBest->GetBlockTime();
+        int nTipHeight = -1;
+        int64_t nTipTime = 0;
+        bool fHaveTip = false;
+        {
+            LOCK(cs_main);
+            if (pindexBest) {
+                nTipHeight = pindexBest->nHeight;
+                nTipTime = pindexBest->GetBlockTime();
+                fHaveTip = true;
+            }
+        }
+        if (!fHaveTip) {
+            MilliSleep(5000);
+            continue;
+        }
+        int64_t elapsedTime = GetTime() - nTipTime;
         int64_t syncWindowTime = 8 * 60 * 60;
 
         while (pwallet->IsLocked())
@@ -574,7 +602,7 @@ void ThreadStakeMiner(CWallet *pwallet)
         {
             if (vNodes.size() < 1 || syncWindowTime < elapsedTime)
             {
-                if (pindexBest->nHeight != 1178164) {
+                if (nTipHeight != 1178164) {
                     MilliSleep(60000);
                     continue;
                 }
@@ -588,12 +616,28 @@ void ThreadStakeMiner(CWallet *pwallet)
         // Do not needlessly mine a block if out of parameters
         while (elapsedTime < (BLOCK_SPACING_MIN + 5))
         {
-            elapsedTime = GetTime() - pindexBest->GetBlockTime();
+            {
+                LOCK(cs_main);
+                if (pindexBest) {
+                    nTipHeight = pindexBest->nHeight;
+                    nTipTime = pindexBest->GetBlockTime();
+                } else {
+                    nTipTime = GetTime();
+                }
+            }
+            elapsedTime = GetTime() - nTipTime;
             MilliSleep(5000);
         }
 
         // Do not mine a block if we've already submitted one at same height
-        while (nSubmitHeight == pindexBest->nHeight) {
+        while (true) {
+            bool fAlreadySubmitted;
+            {
+                LOCK(cs_main);
+                fAlreadySubmitted = pindexBest && nSubmitHeight == pindexBest->nHeight;
+            }
+            if (!fAlreadySubmitted)
+                break;
             MilliSleep(5000);
         }
 

@@ -73,8 +73,8 @@ static const unsigned int LOCKTIME_THRESHOLD = 500000000; // Tue Nov  5 00:53:20
 static const int MAX_BLOCKS_IN_TRANSIT_PER_PEER = 128;
 /** Timeout in seconds before considering a block download peer unresponsive. */
 static const unsigned int BLOCK_DOWNLOAD_TIMEOUT = 60;
-/** Maximum block reorganize depth (consider else an invalid fork) */
-static const int BLOCK_REORG_MAX_DEPTH = 1;
+/** Maximum block reorganize depth for a verified higher-trust chain */
+static const int BLOCK_REORG_MAX_DEPTH = 120;
 /** Maximum block reorganize depth override (enabled using demi-nodes) */
 static int BLOCK_REORG_OVERRIDE_DEPTH = 0;
 /** Combined Maximum block reorganize depth (consider else an invalid fork) */

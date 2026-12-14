@@ -72,9 +72,6 @@ CBigNum bnVelocity = 0;
 CBigNum bnOld;
 CBigNum bnNew;
 std::string difType ("");
-unsigned int retarget = DIFF_VRX; // Default with VRX
-
-
 //////////////////////////////////////////////////////////////////////////////
 //
 // Debug section
@@ -84,20 +81,20 @@ unsigned int retarget = DIFF_VRX; // Default with VRX
 // Debug log printing
 //
 
-void VRXswngdebug(bool fProofOfStake)
+void VRXswngdebug(const CBlockIndex* pindexLast, bool fProofOfStake)
 {
     // Print for debugging
     LogPrintf("Previously discovered %s block: %u: \n",difType.c_str(),prvTime);
     LogPrintf("Current block-time: %u: \n",difType.c_str(),typeTime);
     LogPrintf("Time since last %s block: %u: \n",difType.c_str(),difTime);
     // Handle updated versions as well as legacy
-    if(pindexPrev->GetBlockTime() > VRX_V3_6) {
+    if(pindexLast->GetBlockTime() > VRX_V3_6) {
         debugminuteRounds = minuteRounds;
         debugTerminalAverage = TerminalAverage;
         debugDifCurve = difCurve;
-        LogPrintf("VRX_Threadcurve - Previous difficulty found: %d \n", VRX_GetPrevDiff(fProofOfStake));
+        LogPrintf("VRX_Threadcurve - Previous difficulty found: %d \n", VRX_GetPrevDiff(pindexLast, fProofOfStake));
         while(difTime > (debugminuteRounds * 60)) {
-            if(VRX_GetPrevDiff(fProofOfStake) < 1) {
+            if(VRX_GetPrevDiff(pindexLast, fProofOfStake) < 1) {
                 // Skip
                 LogPrintf("VRX_Threadcurve - Difficulty too low for curve, skipping \n");
                 return;
@@ -142,7 +139,7 @@ void VRXdebug()
     return;
 }
 
-void GNTdebug()
+void GNTdebug(unsigned int retarget)
 {
     // Print for debugging
     // Retarget using DGW-v3
@@ -219,7 +216,7 @@ unsigned int DarkGravityWave(const CBlockIndex* pindexLast, bool fProofOfStake)
         const CBlockIndex *BlockLastSolved_lgf = GetLastBlockIndex(pindexLast, fProofOfStake);
         const CBlockIndex *BlockReading = pindexLast;
         // Low Gravity fix (PoW support)
-        if(pindexBest->nHeight > nlowGravity)
+        if(pindexLast->nHeight > nlowGravity)
         {
             BlockReading = BlockLastSolved_lgf;
         }
@@ -251,13 +248,13 @@ unsigned int DarkGravityWave(const CBlockIndex* pindexLast, bool fProofOfStake)
             }
             LastBlockTime = BlockReading->GetBlockTime();
             // Low Gravity chain support (Pre-fix)
-            if(pindexBest->nHeight <= nlowGravity)
+            if(pindexLast->nHeight <= nlowGravity)
             {
                 if (BlockReading->pprev == NULL) { assert(BlockReading); break; }
                     BlockReading = BlockReading->pprev;
             }
             // Low Gravity fix (PoW support)
-            else if(pindexBest->nHeight > nlowGravity)
+            else if(pindexLast->nHeight > nlowGravity)
             {
                 BlockReading = GetLastBlockIndex(BlockReading->pprev, fProofOfStake);
             }
@@ -351,13 +348,13 @@ void VRX_BaseEngine(const CBlockIndex* pindexLast, bool fProofOfStake)
            // Log hybrid block type
            //
            // v1.0
-           if(pindexBest->GetBlockTime() < SWING_PATCH) // ON (TOGGLED Nov/01/2017)
+           if(pindexLast->GetBlockTime() < SWING_PATCH) // ON (TOGGLED Nov/01/2017)
            {
                 if     (fProofOfStake) prevPoS ++;
                 else if(!fProofOfStake) prevPoW ++;
            }
            // v1.1
-           if(pindexBest->GetBlockTime() > SWING_PATCH) // ON (TOGGLED Nov/01/2017)
+           if(pindexLast->GetBlockTime() > SWING_PATCH) // ON (TOGGLED Nov/01/2017)
            {
                if(pindexPrev->IsProofOfStake()) { prevPoS ++; }
                else if(pindexPrev->IsProofOfWork()) { prevPoW ++; }
@@ -394,17 +391,20 @@ void VRX_Simulate_Retarget()
     return;
 }
 
-double VRX_GetPrevDiff(bool fPoS)
+double VRX_GetPrevDiff(const CBlockIndex* pindexLast, bool fPoS)
 {
     const CBlockIndex* blockindex;
 
     // Floating point number that is a multiple of the minimum difficulty,
     // minimum difficulty = 1.0.
-    if (pindexBest == NULL) {
+    if (pindexLast == NULL) {
         return 1.0;
     } else {
-        blockindex = GetLastBlockIndex(pindexBest, fPoS);
+        blockindex = GetLastBlockIndex(pindexLast, fPoS);
     }
+
+    if (blockindex == NULL)
+        return 1.0;
 
     int nShift = (blockindex->nBits >> 24) & 0xff;
 
@@ -436,14 +436,14 @@ void VRX_ThreadCurve(const CBlockIndex* pindexLast, bool fProofOfStake)
 
     // Version 1.0
     //
-    int64_t nNow = nBestHeight; int64_t nThen = sysUpgrade_01; // Toggle skew system fork
+    int64_t nNow = pindexLast->nHeight; int64_t nThen = sysUpgrade_01; // Toggle skew system fork
     if(nNow > nThen){if(prevPoW < prevPoS && !fProofOfStake){if((prevPoS-prevPoW) > 3) TerminalAverage /= 3;}
     else if(prevPoW > prevPoS && fProofOfStake){if((prevPoW-prevPoS) > 3) TerminalAverage /= 3;}
     if(TerminalAverage < 0.5) TerminalAverage = 0.5;} // limit skew to halving
 
     // Version 1.1 curve-patch
     //
-    if(pindexBest->GetBlockTime() > SWING_PATCH) // ON (TOGGLED Nov/01/2017)
+    if(pindexLast->GetBlockTime() > SWING_PATCH) // ON (TOGGLED Nov/01/2017)
     {
         // Define time values
         blkTime = pindexLast->GetBlockTime();
@@ -462,7 +462,7 @@ void VRX_ThreadCurve(const CBlockIndex* pindexLast, bool fProofOfStake)
         } else {
             difType = "PoW";
         }
-        if(fDebug) VRXswngdebug(fProofOfStake);
+        if(fDebug) VRXswngdebug(pindexLast, fProofOfStake);
 
         // Version 1.2 Extended Curve Run Upgrade
         if(blkTime > VRX_V3_6) {
@@ -476,7 +476,7 @@ void VRX_ThreadCurve(const CBlockIndex* pindexLast, bool fProofOfStake)
             // Run Curve
             while(difTime > (minuteRounds * 60)) {
                 // Skip Extended Curve Run if diff is too low
-                if(VRX_GetPrevDiff(fProofOfStake) < 1) {
+                if(VRX_GetPrevDiff(pindexLast, fProofOfStake) < 1) {
                     // Skip
                     break;
                 }
@@ -514,16 +514,16 @@ void VRX_Dry_Run(const CBlockIndex* pindexLast)
 
     // Check for stall
     // Depricated as of DEC/15/2017 until futher notice
-    if(nBestHeight < 729000)
+    if(pindexLast->nHeight < 729000)
     {
-        if(nBestHeight >= 704195)
+        if(pindexLast->nHeight >= 704195)
         {
             fDryRun = true;
             return; // diff reset
         }
     }
 
-    if(nBestHeight == 980950 || nBestHeight == 980951)
+    if(pindexLast->nHeight == 980950 || pindexLast->nHeight == 980951)
     {
         fDryRun = true;
         return;
@@ -579,39 +579,39 @@ unsigned int VRX_Retarget(const CBlockIndex* pindexLast, bool fProofOfStake)
 
 unsigned int GetNextTargetRequired(const CBlockIndex* pindexLast, bool fProofOfStake)
 {
+    AssertLockHeld(cs_main);
+
     // Fast unfreeze rule for block 1178279 PoW
     if (pindexLast && pindexLast->nHeight == 1178278 && !fProofOfStake)
     {
         return Params().ProofOfWorkLimit().GetCompact();
     }
     /* DarkGravityWave v3 retarget difficulty runs until block 667350 */
-    if(pindexBest->nHeight < VELOCITY_TDIFF)
-    {
-        retarget = DIFF_DGW;
-    }
+    const int nLastHeight = pindexLast ? pindexLast->nHeight : 0;
+    unsigned int retargetForHeight = DIFF_VRX;
+    if(nLastHeight < VELOCITY_TDIFF)
+        retargetForHeight = DIFF_DGW;
     /* Chain starts with Peercoin per-block restarget,
        PPC retarget difficulty runs for the initial 615k (thousand) blocks */
-    if(pindexBest->nHeight < nGravityFork)
-    {
-        retarget = DIFF_PPC;
-    }
+    if(nLastHeight < nGravityFork)
+        retargetForHeight = DIFF_PPC;
     // Retarget using DGW-v3
-    if (retarget == DIFF_DGW)
+    if (retargetForHeight == DIFF_DGW)
     {
         // debug info for testing
-        if(fDebug) GNTdebug();
+        if(fDebug) GNTdebug(retargetForHeight);
         return DarkGravityWave(pindexLast, fProofOfStake);
     }
     // Retarget using PPC
-    else if (retarget == DIFF_PPC)
+    else if (retargetForHeight == DIFF_PPC)
     {
         // debug info for testing
-        if(fDebug) GNTdebug();
+        if(fDebug) GNTdebug(retargetForHeight);
         return PeercoinDiff(pindexLast, fProofOfStake);
     }
     // Retarget using Terminal-Velocity
     // debug info for testing
-    if(fDebug) GNTdebug();
+    if(fDebug) GNTdebug(retargetForHeight);
     return VRX_Retarget(pindexLast, fProofOfStake);
 }
 

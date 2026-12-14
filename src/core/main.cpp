@@ -1219,21 +1219,25 @@ bool GetTransaction(const uint256 &hash, CTransaction &tx, uint256 &hashBlock)
 // CBlock and CBlockIndex
 //
 
-static CBlockIndex* pblockindexFBBHLast;
 CBlockIndex* FindBlockByHeight(int nHeight)
 {
-    CBlockIndex *pblockindex;
-    if (nHeight < nBestHeight / 2)
+    LOCK(cs_main);
+    if (nHeight < 0 || !pindexBest || !pindexGenesisBlock || nHeight > pindexBest->nHeight)
+        return NULL;
+
+    CBlockIndex *pblockindex = NULL;
+    if (nHeight < pindexBest->nHeight / 2) {
         pblockindex = pindexGenesisBlock;
-    else
+        while (pblockindex && pblockindex->nHeight < nHeight)
+            pblockindex = pblockindex->pnext;
+    } else {
         pblockindex = pindexBest;
-    if (pblockindexFBBHLast && abs(nHeight - pblockindex->nHeight) > abs(nHeight - pblockindexFBBHLast->nHeight))
-        pblockindex = pblockindexFBBHLast;
-    while (pblockindex->nHeight > nHeight)
-        pblockindex = pblockindex->pprev;
-    while (pblockindex->nHeight < nHeight)
-        pblockindex = pblockindex->pnext;
-    pblockindexFBBHLast = pblockindex;
+        while (pblockindex && pblockindex->nHeight > nHeight)
+            pblockindex = pblockindex->pprev;
+    }
+
+    if (!pblockindex || pblockindex->nHeight != nHeight)
+        return NULL;
     return pblockindex;
 }
 
@@ -1925,14 +1929,13 @@ bool static Reorganize(CTxDB& txdb, CBlockIndex* pindexNew)
 
     // Ensure reorganize direction sanity
     if (fMergeReverse) {
-        // Only allow reverse reorgs from Demi-nodes
-        // (Override for back-to-block and demi-reorg-type commands)
-        if((fDemiPeerRelay(GetRelayPeerAddr) && fDemiNodes) || fRollBackCall) {
-            LogPrintf("Reorganize() : Authorized a Demi-node reverse-reorganize, now executing...\n");
-        } else if(PEER_REORG_TYPE == 1) {
-            LogPrintf("Reorganize() : Authorized a Peer reverse-reorganize, now executing...\n");
+        // SetBestChain calls Reorganize only for a candidate with greater
+        // cumulative chain trust. Permit that bounded candidate after the
+        // normal block, checkpoint, and supply validations below.
+        if (pMerge->nChainTrust > pfork->nChainTrust) {
+            LogPrintf("Reorganize() : Authorized higher-trust reverse reorganization, now executing...\n");
         } else {
-            return error("Reorganize() : Denied a reverse-reorganize - Not authorized! \n");
+            return error("Reorganize() : Denied reverse reorganization without greater chain trust\n");
         }
     }
 
@@ -2210,7 +2213,6 @@ bool CBlock::SetBestChain(CTxDB& txdb, CBlockIndex* pindexNew)
     // New best block
     hashBestChain = hash;
     pindexBest = pindexNew;
-    pblockindexFBBHLast = NULL;
     nBestHeight = pindexBest->nHeight;
     nBestChainTrust = pindexNew->nChainTrust;
     nTimeBestReceived = GetTime();
@@ -2913,6 +2915,17 @@ bool CBlock::SignBlock(CWallet& wallet, int64_t nFees)
     if (IsProofOfStake())
         return true;
 
+    int nStakeHeight;
+    int64_t nParentPastTimeLimit;
+    {
+        LOCK(cs_main);
+        map<uint256, CBlockIndex*>::const_iterator mi = mapBlockIndex.find(hashPrevBlock);
+        if (mi == mapBlockIndex.end() || !mi->second)
+            return false;
+        nStakeHeight = mi->second->nHeight + 1;
+        nParentPastTimeLimit = mi->second->GetPastTimeLimit();
+    }
+
     static int64_t nLastCoinStakeSearchTime = GetAdjustedTime(); // startup timestamp
 
     CKey key;
@@ -2927,13 +2940,13 @@ bool CBlock::SignBlock(CWallet& wallet, int64_t nFees)
         int64_t nSearchInterval = 1;
         if (wallet.CreateCoinStake(wallet, nBits, nSearchInterval, nFees, txCoinStake, key))
         {
-            if (txCoinStake.nTime >= pindexBest->GetPastTimeLimit()+1)
+            if (txCoinStake.nTime >= nParentPastTimeLimit + 1)
             {
                 // Include per-block entropy after the required height prefix so
                 // simultaneous PoS blocks cannot share a coinbase TXID.
                 const uint256 hashCoinbaseNonce = GetRandHash();
                 vtx[0].vin[0].scriptSig =
-                    (CScript() << (pindexBest->nHeight + 1) << hashCoinbaseNonce) + COINBASE_FLAGS;
+                    (CScript() << nStakeHeight << hashCoinbaseNonce) + COINBASE_FLAGS;
 
                 // make sure coinstake would meet timestamp protocol
                 //    as it would be the same as the block timestamp

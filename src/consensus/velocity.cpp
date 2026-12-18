@@ -11,13 +11,13 @@ uint256 RollingBlock;
 int64_t RollingHeight;
 
 /* VelocityI(int nHeight) ? i : -1
-   Returns i or -1 if not found */
+   Returns active parameter index (0) */
 int VelocityI(int nHeight)
 {
     if (FACTOR_TOGGLE(nHeight)) {
         VELOCITY_FACTOR = true;
     }
-    return nHeight;
+    return 0;
 }
 
 /* Velocity(int nHeight) ? true : false
@@ -25,7 +25,8 @@ int VelocityI(int nHeight)
 bool Velocity_check(int nHeight)
 {
     LogPrintf("Checking for Velocity on block %u: ",nHeight);
-    if(VelocityI(nHeight) >= VELOCITY_HEIGHT[nHeight])
+    int i = VelocityI(nHeight);
+    if(nHeight >= VELOCITY_HEIGHT[i])
     {
         LogPrintf("Velocity is currently Enabled\n");
         return true;
@@ -58,7 +59,7 @@ bool Velocity(CBlockIndex* prevBlock, CBlock* block, bool fFactor_tx)
     CURstamp = block->GetBlockTime();
     OLDstamp = prevBlock->GetBlockTime();
     CURvalstamp = prevBlock->GetBlockTime() + VELOCITY_MIN_RATE[i];
-    OLDvalstamp = prevBlock->pprev->GetBlockTime() + VELOCITY_MIN_RATE[i];
+    OLDvalstamp = prevBlock->pprev ? (prevBlock->pprev->GetBlockTime() + VELOCITY_MIN_RATE[i]) : 0;
     SYScrntstamp = GetAdjustedTime() + VELOCITY_MIN_RATE[i];
     SYSbaseStamp = GetTime() + VELOCITY_MIN_RATE[i];
 

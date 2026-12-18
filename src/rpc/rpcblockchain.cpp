@@ -216,11 +216,14 @@ Value getblockhash(const Array& params, bool fHelp)
             "getblockhash <index>\n"
             "Returns hash of block in best-block-chain at <index>.");
 
+    LOCK(cs_main);
     int nHeight = params[0].get_int();
     if (nHeight < 0 || nHeight > nBestHeight)
         throw runtime_error("Block number out of range.");
 
     CBlockIndex* pblockindex = FindBlockByHeight(nHeight);
+    if (!pblockindex || !pblockindex->phashBlock)
+        throw runtime_error("Block index is not available on the active chain.");
     return pblockindex->phashBlock->GetHex();
 }
 

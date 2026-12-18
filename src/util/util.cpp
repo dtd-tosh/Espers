@@ -1068,6 +1068,14 @@ void ClearDatadirCache()
 
 std::string GetConfigFile()
 {
+    if (mapArgs.count("-conf") && !mapArgs["-conf"].empty())
+    {
+        boost::filesystem::path pathConfigFile(mapArgs["-conf"]);
+        if (!pathConfigFile.is_complete())
+            pathConfigFile = GetDataDir(false) / pathConfigFile;
+        return pathConfigFile.string();
+    }
+
     std::string pathConfigFile = GetDataDir().string().c_str();
     std::string ConfigFileAlias = "/Espers.conf";
     pathConfigFile += ConfigFileAlias.c_str();
@@ -1103,7 +1111,7 @@ void BuildConfigFile()
     fprintf(ConfFile, "#89131 version\n");
     fprintf(ConfFile, "listen=1\n");
     fprintf(ConfFile, "server=1\n");
-    fprintf(ConfFile, "deminodes=1\n");
+    fprintf(ConfFile, "deminodes=0\n");
     fprintf(ConfFile, "demimaxdepth=200\n");
     fprintf(ConfFile, "maxconnections=500\n");
     fprintf(ConfFile, "rpcuser=yourusername\n");
@@ -1269,16 +1277,21 @@ void ReadConfigFile()
 
 void InitializeConfigFile()
 {
+    const bool fExplicitConf = mapArgs.count("-conf") && !mapArgs["-conf"].empty();
     std::ifstream streamConfig(GetConfigFile().c_str());
     if (!streamConfig.good())
     {
-        // Create Espers.conf
-        BuildConfigFile();
-        // Then read it...
-        ReadConfigFile();
+        if (!fExplicitConf)
+        {
+            // Create Espers.conf
+            BuildConfigFile();
+            // Then read it...
+            ReadConfigFile();
+        }
     } else {
-        // Check if Espers.conf needs update (once)
-        if (fConfigUpdate) {
+        // Check if default Espers.conf needs update (once), but never rewrite
+        // an operator-specified -conf file.
+        if (!fExplicitConf && fConfigUpdate) {
             UpdateConfigFile();
         }
         // Read Espers.conf

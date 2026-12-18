@@ -6,7 +6,7 @@
 #include "deminet.h"
 #include "demimodule.h"
 
-static void DemiNodeSelect(bool demiSelectStatus, std::string demiSelectAddr)
+static void DemiNodeSelect(bool& demiSelectStatus, std::string& demiSelectAddr)
 {
         LOCK(cs_vNodes);
         // Reset previously set data

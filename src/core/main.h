@@ -31,8 +31,10 @@ class CWallet;
 static const unsigned int MAX_BLOCK_SIZE_INCREASE_MULTIPLE = 2;
 /** The number of blocks to consider in the computation of median block size */
 static const unsigned int NUM_BLOCKS_FOR_MEDIAN_BLOCK = 125;
+/** Default maximum allowed size for a serialized block, in bytes (network rule) */
+static const unsigned int DEFAULT_MAX_BLOCK_SIZE = 15000000;
 /** The maximum allowed size for a serialized block, in bytes (network rule) */
-static unsigned int MAX_BLOCK_SIZE = 15000000;
+extern unsigned int MAX_BLOCK_SIZE;
 /** The minimum allowed size for a serialized block, in bytes (network rule) */
 static const unsigned int MIN_BLOCK_SIZE = 1500000;
 /** Defaults to yes, adaptively increase/decrease max/min/priority along with the re-calculated block size **/
@@ -40,19 +42,17 @@ static const unsigned int DEFAULT_SCALE_BLOCK_SIZE_OPTIONS = 1;
 /** The maximum outbound connection we want to support (default) */
 static const int64_t DEFAULT_MAX_OUTBOUND_CONNECTIONS = 23;
 /** The maximum size for mined blocks */
-static const unsigned int MAX_BLOCK_SIZE_GEN = MAX_BLOCK_SIZE/2;
+static const unsigned int MAX_BLOCK_SIZE_GEN = DEFAULT_MAX_BLOCK_SIZE/2;
 /** The maximum size for transactions we're willing to relay/mine **/
 static const unsigned int MAX_STANDARD_TX_SIZE = MAX_BLOCK_SIZE_GEN/5;
 /** The maximum allowed number of signature check operations in a block (network rule) */
-static unsigned int MAX_BLOCK_SIGOPS = MAX_BLOCK_SIZE/50;
+extern unsigned int MAX_BLOCK_SIGOPS;
 /** Maxiumum number of signature check operations in an IsStandard() P2SH script */
 static const unsigned int MAX_P2SH_SIGOPS = 15;
 /** The maximum number of sigops we're willing to relay/mine in a single tx */
-static unsigned int MAX_TX_SIGOPS = MAX_BLOCK_SIGOPS/5;
-/** Log Max TX sigops */
-static const unsigned int LOG_TX_SIGOPS = MAX_TX_SIGOPS;
+extern unsigned int MAX_TX_SIGOPS;
 /** The maximum number of orphan transactions kept in memory */
-static const unsigned int MAX_ORPHAN_TRANSACTIONS = MAX_BLOCK_SIZE/100;
+static const unsigned int MAX_ORPHAN_TRANSACTIONS = DEFAULT_MAX_BLOCK_SIZE/100;
 /** Default for -maxorphanblocks, maximum number of orphan blocks kept in memory */
 static const unsigned int DEFAULT_MAX_ORPHAN_BLOCKS = 750;
 /** Fees smaller than this (in satoshi) are considered zero fee (for transaction creation) */
@@ -73,20 +73,16 @@ static const unsigned int LOCKTIME_THRESHOLD = 500000000; // Tue Nov  5 00:53:20
 static const int MAX_BLOCKS_IN_TRANSIT_PER_PEER = 128;
 /** Timeout in seconds before considering a block download peer unresponsive. */
 static const unsigned int BLOCK_DOWNLOAD_TIMEOUT = 60;
-/** Maximum block reorganize depth (consider else an invalid fork) */
-static const int BLOCK_REORG_MAX_DEPTH = 1;
+/** Maximum block reorganize depth for a verified higher-trust chain */
+static const int BLOCK_REORG_MAX_DEPTH = 120;
 /** Maximum block reorganize depth override (enabled using demi-nodes) */
-static int BLOCK_REORG_OVERRIDE_DEPTH = 0;
+extern int BLOCK_REORG_OVERRIDE_DEPTH;
 /** Combined Maximum block reorganize depth (consider else an invalid fork) */
-static int BLOCK_REORG_THRESHOLD = BLOCK_REORG_MAX_DEPTH + BLOCK_REORG_OVERRIDE_DEPTH;
-/** Log Block Reorganize Threshold */
-static const int LOG_REORG_THRESHOLD = BLOCK_REORG_THRESHOLD;
+extern int BLOCK_REORG_THRESHOLD;
 /** Depth for rolling checkpoing block */
 static const int BLOCK_TEMP_CHECKPOINT_DEPTH = 120;
 /** Allow/Deny reorganize requests from peers as well as Demi-nodes */
-static int PEER_REORG_TYPE = 0;
-/** Log reorganize type selected */
-static const int LOG_REORG_TYPE = PEER_REORG_TYPE;
+extern int PEER_REORG_TYPE;
 /** Future Drift Params*/ // inline int64_t FutureDrift(int64_t nTime) { return nTime + 10 * 60; }
 inline int64_t TimeDrift() { return 10 * 60; } // Default time drift window
 inline int64_t FutureDriftV1(int64_t nTime) { return nTime + TimeDrift(); } // Initial future drift | Protocol-v2

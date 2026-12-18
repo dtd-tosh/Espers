@@ -19,20 +19,20 @@ enum DiffMode {
     DIFF_VRX     = 3, // Retarget using Terminal-Velocity-RateX
 };
 
-void VRXswngdebug(bool fProofOfStake);
+void VRXswngdebug(const CBlockIndex* pindexLast, bool fProofOfStake);
 void VRXdebug();
-void GNTdebug();
+void GNTdebug(unsigned int retarget);
 void VRX_BaseEngine(const CBlockIndex* pindexLast, bool fProofOfStake);
 void VRX_ThreadCurve(const CBlockIndex* pindexLast, bool fProofOfStake);
 void VRX_Dry_Run(const CBlockIndex* pindexLast);
 void VRX_Simulate_Retarget();
-double VRX_GetPrevDiff(bool fPoS);
+double VRX_GetPrevDiff(const CBlockIndex* pindexLast, bool fPoS);
 unsigned int PeercoinDiff(const CBlockIndex* pindexLast, bool fProofOfStake);
 unsigned int DarkGravityWave(const CBlockIndex* pindexLast, bool fProofOfStake);
 unsigned int VRX_Retarget(const CBlockIndex* pindexLast, bool fProofOfStake);
 unsigned int GetNextTargetRequired(const CBlockIndex* pindexLast, bool fProofOfStake);
-int64_t GetProofOfWorkReward(int64_t nHeight, int64_t nFees);
-int64_t GetProofOfStakeReward(int64_t nCoinAge, int64_t nFees);
+int64_t GetProofOfWorkReward(int64_t nHeight, int64_t nFees, const CBlockIndex* pindexPrev = NULL);
+int64_t GetProofOfStakeReward(int64_t nCoinAge, int64_t nFees, const CBlockIndex* pindexPrev = NULL);
 int64_t GetXNodePayment(int nHeight, int64_t blockValue);
 
 #endif // ESPERS_BLOCKPARAMS_H

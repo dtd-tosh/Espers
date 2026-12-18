@@ -50,6 +50,13 @@ CTxMemPool mempool;
 map<uint256, CBlockIndex*> mapBlockIndex;
 set<pair<COutPoint, unsigned int> > setStakeSeen;
 
+unsigned int MAX_BLOCK_SIZE = DEFAULT_MAX_BLOCK_SIZE;
+unsigned int MAX_BLOCK_SIGOPS = DEFAULT_MAX_BLOCK_SIZE / 50;
+unsigned int MAX_TX_SIGOPS = (DEFAULT_MAX_BLOCK_SIZE / 50) / 5;
+int BLOCK_REORG_OVERRIDE_DEPTH = 0;
+int BLOCK_REORG_THRESHOLD = BLOCK_REORG_MAX_DEPTH + BLOCK_REORG_OVERRIDE_DEPTH;
+int PEER_REORG_TYPE = 0;
+
 CBlockIndex* pindexGenesisBlock = NULL;
 int nBestHeight = -1;
 uint256 nBestChainTrust = 0;
@@ -1219,21 +1226,25 @@ bool GetTransaction(const uint256 &hash, CTransaction &tx, uint256 &hashBlock)
 // CBlock and CBlockIndex
 //
 
-static CBlockIndex* pblockindexFBBHLast;
 CBlockIndex* FindBlockByHeight(int nHeight)
 {
-    CBlockIndex *pblockindex;
-    if (nHeight < nBestHeight / 2)
+    LOCK(cs_main);
+    if (nHeight < 0 || !pindexBest || !pindexGenesisBlock || nHeight > pindexBest->nHeight)
+        return NULL;
+
+    CBlockIndex *pblockindex = NULL;
+    if (nHeight < pindexBest->nHeight / 2) {
         pblockindex = pindexGenesisBlock;
-    else
+        while (pblockindex && pblockindex->nHeight < nHeight)
+            pblockindex = pblockindex->pnext;
+    } else {
         pblockindex = pindexBest;
-    if (pblockindexFBBHLast && abs(nHeight - pblockindex->nHeight) > abs(nHeight - pblockindexFBBHLast->nHeight))
-        pblockindex = pblockindexFBBHLast;
-    while (pblockindex->nHeight > nHeight)
-        pblockindex = pblockindex->pprev;
-    while (pblockindex->nHeight < nHeight)
-        pblockindex = pblockindex->pnext;
-    pblockindexFBBHLast = pblockindex;
+        while (pblockindex && pblockindex->nHeight > nHeight)
+            pblockindex = pblockindex->pprev;
+    }
+
+    if (!pblockindex || pblockindex->nHeight != nHeight)
+        return NULL;
     return pblockindex;
 }
 
@@ -1725,7 +1736,7 @@ bool CBlock::ConnectBlock(CTxDB& txdb, CBlockIndex* pindex)
     int64_t nStakeReward = 0;
     unsigned int nSigOps = 0;
 
-    if(nBestHeight > sysUpgrade_01) {
+    if(pindex->nHeight > sysUpgrade_01) {
         MAX_BLOCK_SIZE = BlockSizeCalculator::ComputeBlockSize(pindex);
         MAX_BLOCK_SIGOPS = MAX_BLOCK_SIZE/50;
         MAX_TX_SIGOPS = MAX_BLOCK_SIGOPS/5;
@@ -1821,7 +1832,7 @@ bool CBlock::ConnectBlock(CTxDB& txdb, CBlockIndex* pindex)
     if (IsProofOfWork()) {
         // TODO: Verify that switch-over blocks are still accepted after value update
         // Allow legacy payout for old switch-over blocks (may not conform)
-        int64_t nCalculatedCoinbaseReward = GetProofOfWorkReward(pindex->nHeight, nFees);
+        int64_t nCalculatedCoinbaseReward = GetProofOfWorkReward(pindex->nHeight, nFees, pindex->pprev);
         if(pindex->nHeight < 990000 && pindex->nHeight > 980949)
         {
             nCalculatedCoinbaseReward = ((5000 * COIN) + nFees);
@@ -1843,7 +1854,7 @@ bool CBlock::ConnectBlock(CTxDB& txdb, CBlockIndex* pindex)
             return error("ConnectBlock() : %s unable to get coin age for coinstake", vtx[1].GetHash().ToString());
         }
         // Check coin stake reward
-        int64_t nCalculatedStakeReward = GetProofOfStakeReward(nCoinAge, nFees);
+        int64_t nCalculatedStakeReward = GetProofOfStakeReward(nCoinAge, nFees, pindex->pprev);
         if (nStakeReward > nCalculatedStakeReward) {
             return DoS(100, error("ConnectBlock() : coinstake pays too much(actual=%d vs calculated=%d)", nStakeReward, nCalculatedStakeReward));
         }
@@ -1896,99 +1907,28 @@ bool static Reorganize(CTxDB& txdb, CBlockIndex* pindexNew)
     // Set values
     CBlockIndex* pfork = pindexBest;
     CBlockIndex* pMerge = pindexNew;
-    CBlockIndex* pMergeIndex = pMerge;
-    int64_t nMergeDepth = 0;
-    int64_t pHeightMerge = pMerge->nHeight;
-    int64_t nHeightShorter = 0;
-    int64_t nReorgMax = 0;
-    bool fMergeReverse = false;
+    CBlockIndex* pMergeIndex = pindexNew;
+    int64_t pHeightMerge = pindexNew->nHeight;
+    int64_t nHeightShorter = std::min(pindexBest->nHeight, pindexNew->nHeight);
+    bool fMergeReverse = (pindexNew->nHeight <= pindexBest->nHeight);
     bool fRollBackCall = fRollbacktoBlock;
 
     // Turn off BackToBlock toggle if on
     fRollbacktoBlock = false;
 
-    // Find reorganize direction and set values
-    // (Espers [ESP] is not directionally bias)
-    if (pMerge->nHeight > pfork->nHeight) {
-        // Set directionally bias values
-        nMergeDepth = (pMerge->nHeight - pfork->nHeight);
-        nHeightShorter = pfork->nHeight;
-        nReorgMax = (pfork->nHeight - BLOCK_REORG_MAX_DEPTH);
-    } else {
-        // Set directionally bias values
-        nMergeDepth = (pfork->nHeight - pMerge->nHeight);
-        fMergeReverse = true;
-        nHeightShorter = pMerge->nHeight;
-        nReorgMax = (pMerge->nHeight - BLOCK_REORG_MAX_DEPTH);
-    }
-
-
     // Ensure reorganize direction sanity
     if (fMergeReverse) {
-        // Only allow reverse reorgs from Demi-nodes
-        // (Override for back-to-block and demi-reorg-type commands)
-        if((fDemiPeerRelay(GetRelayPeerAddr) && fDemiNodes) || fRollBackCall) {
-            LogPrintf("Reorganize() : Authorized a Demi-node reverse-reorganize, now executing...\n");
-        } else if(PEER_REORG_TYPE == 1) {
-            LogPrintf("Reorganize() : Authorized a Peer reverse-reorganize, now executing...\n");
+        // SetBestChain calls Reorganize only for a candidate with greater
+        // cumulative chain trust (or an explicit rollback command).
+        if (pindexNew->nChainTrust > pindexBest->nChainTrust || fRollBackCall) {
+            LogPrintf("Reorganize() : Authorized higher-trust reverse reorganization, now executing...\n");
         } else {
-            return error("Reorganize() : Denied a reverse-reorganize - Not authorized! \n");
+            return error("Reorganize() : Denied reverse reorganization without greater chain trust\n");
         }
     }
 
-    // Ensure reorganize depth sanity
-    if (nMergeDepth > BLOCK_REORG_MAX_DEPTH) {
-        // Only allow deep reorgs from Demi-nodes or during back-to-block
-        // TODO: allow override as set in config file
-        if ((fDemiPeerRelay(GetRelayPeerAddr) && fDemiNodes) || fRollBackCall) {
-            nReorgMax -= BLOCK_REORG_OVERRIDE_DEPTH;
-            if (nMergeDepth > BLOCK_REORG_THRESHOLD) {
-                // Back-to-block bypasses normal threshold as it might not be set
-                if (fRollBackCall) {
-                    nReorgMax = (nNewHeight-1);
-                    LogPrintf("Reorganize() : Rolling back to block: %u \n", nNewHeight);
-                } else {
-                    return error("Reorganize() : Threshold depth exceeded \n");
-                }
-            }
-        } else {
-            return error("Reorganize() : Maximum depth exceeded \n");
-        }
-    } else {
-        // Only accept blocks from a peer if we are a Demi-node or if peer is a Demi-node
-        if (!fDemiPeerRelay(GetRelayPeerAddr) && fDemiNodes) {
-            if (!fDemiSelf) {
-                return error("Reorganize() : Not toggled self as a Demi-node \n Only accepting single-block Peer relays if we are \n");
-            }
-        }
-    }
-
-    // Set rolling checkpoint status, just in case we haven't accepted any blocks yet
-    // and/or in case we're reverse reorganizing
-    // TODO: move this to reorganize direction check, then toggle this only if
-    // no previous blocks were accepted yet (no previous rolling checkpoint)
-    fRollingCheckpoint = RollingCheckpoints(nHeightShorter, pfork);
-
-    // Get a checkpoint for quality assurance
-    if (fRollingCheckpoint) {
-        // Verify chain quality
-        while (pHeightMerge > RollingHeight)
-        {
-            if(pMergeIndex->GetBlockHash() == RollingBlock) {
-                break;
-            }
-            pMergeIndex = pMergeIndex->pprev;
-            pHeightMerge --;
-        }
-        if(pMergeIndex->GetBlockHash() != RollingBlock) {
-            return error("Reorganize() : Chain quality failed, blockhash is invalid");
-        }
-    } else {
-        // Could not obtain checkpoint
-        return error("Reorganize() : Chain quality failed, blockheight is invalid");
-    }
-
-    // Find the fork
+    // Find the common ancestor (fork point) first so depth checks measure
+    // the actual rollback distance rather than height difference.
     while (pfork != pMerge)
     {
         while (pMerge->nHeight > pfork->nHeight)
@@ -1998,6 +1938,55 @@ bool static Reorganize(CTxDB& txdb, CBlockIndex* pindexNew)
             break;
         if (!(pfork = pfork->pprev))
             return error("Reorganize() : pfork->pprev is null");
+    }
+
+    const int64_t nDisconnectDepth = pindexBest->nHeight - pfork->nHeight;
+    int64_t nReorgMax = pindexBest->nHeight - BLOCK_REORG_MAX_DEPTH;
+
+    // Ensure reorganize depth sanity:
+    // Normal bounded reorgs (<= BLOCK_REORG_MAX_DEPTH) are always permitted
+    // for any verified higher-trust chain from any peer. Demi-node override
+    // extends the allowed depth beyond BLOCK_REORG_MAX_DEPTH up to
+    // BLOCK_REORG_THRESHOLD.
+    if (nDisconnectDepth > BLOCK_REORG_MAX_DEPTH) {
+        if ((fDemiPeerRelay(GetRelayPeerAddr) && fDemiNodes) || fRollBackCall) {
+            nReorgMax -= BLOCK_REORG_OVERRIDE_DEPTH;
+            if (nDisconnectDepth > BLOCK_REORG_THRESHOLD) {
+                // Back-to-block bypasses normal threshold as it might not be set
+                if (fRollBackCall) {
+                    nReorgMax = (nNewHeight - 1);
+                    LogPrintf("Reorganize() : Rolling back to block: %u \n", nNewHeight);
+                } else {
+                    return error("Reorganize() : Threshold depth exceeded (%lld > %d)\n",
+                                 (long long)nDisconnectDepth, BLOCK_REORG_THRESHOLD);
+                }
+            }
+        } else {
+            return error("Reorganize() : Maximum depth exceeded (%lld > %d)\n",
+                         (long long)nDisconnectDepth, BLOCK_REORG_MAX_DEPTH);
+        }
+    }
+
+    // Set rolling checkpoint status for quality assurance
+    fRollingCheckpoint = RollingCheckpoints(nHeightShorter, pindexBest);
+
+    // Get a checkpoint for quality assurance (skip on very short chains < 5000)
+    if (fRollingCheckpoint) {
+        // Verify chain quality
+        while (pMergeIndex && pHeightMerge > RollingHeight)
+        {
+            if (pMergeIndex->GetBlockHash() == RollingBlock) {
+                break;
+            }
+            pMergeIndex = pMergeIndex->pprev;
+            pHeightMerge--;
+        }
+        if (!pMergeIndex || pMergeIndex->GetBlockHash() != RollingBlock) {
+            return error("Reorganize() : Chain quality failed, blockhash is invalid");
+        }
+    } else if (nHeightShorter >= 5000) {
+        // Could not obtain checkpoint
+        return error("Reorganize() : Chain quality failed, blockheight is invalid");
     }
 
     // Verify Supply Sanity of connecting branch
@@ -2053,13 +2042,6 @@ bool static Reorganize(CTxDB& txdb, CBlockIndex* pindexNew)
         if (!block.ConnectBlock(txdb, pindex)) {
             // Invalid block
             return error("Reorganize() : ConnectBlock failed for block: %s", pindex->GetBlockHash().ToString());
-        }
-        if(Velocity_check(pindex->nHeight)) {
-            // Announce Velocity constraint failure
-            if(!Velocity(pindex->pprev, &block, true)) {
-                // Invalid data within block
-                return error("Reorganize() : Velocity failed at height: %u", pindex->nHeight);
-            }
         }
 
         // Queue memory transactions to delete
@@ -2180,6 +2162,10 @@ bool CBlock::SetBestChain(CTxDB& txdb, CBlockIndex* pindexNew)
             return error("SetBestChain() : Reorganize failed");
         }
 
+        // Track the actual connected tip committed by Reorganize()
+        pindexNew = pindexIntermediate;
+        hash = pindexNew->GetBlockHash();
+
         // Connect further blocks
         BOOST_REVERSE_FOREACH(CBlockIndex *pindex, vpindexSecondary)
         {
@@ -2196,6 +2182,8 @@ bool CBlock::SetBestChain(CTxDB& txdb, CBlockIndex* pindexNew)
             // errors now are not fatal, we still did a reorganisation to a new chain in a valid way
             if (!block.SetBestChainInner(txdb, pindex))
                 break;
+            pindexNew = pindex;
+            hash = pindex->GetBlockHash();
         }
     }
 
@@ -2210,7 +2198,6 @@ bool CBlock::SetBestChain(CTxDB& txdb, CBlockIndex* pindexNew)
     // New best block
     hashBestChain = hash;
     pindexBest = pindexNew;
-    pblockindexFBBHLast = NULL;
     nBestHeight = pindexBest->nHeight;
     nBestChainTrust = pindexNew->nChainTrust;
     nTimeBestReceived = GetTime();
@@ -2425,7 +2412,7 @@ bool CBlock::CheckBlock(bool fCheckPOW, bool fCheckMerkleRoot, bool fCheckSig) c
     // that can be verified before saving an orphan block.
 
     // Define values
-    int nHeight = pindexBest->nHeight;
+    int nHeight = pindexBest ? pindexBest->nHeight : 0;
 
     // Size limits
     if (vtx.empty() || vtx.size() > MAX_BLOCK_SIZE || ::GetSerializeSize(*this, SER_NETWORK, PROTOCOL_VERSION) > MAX_BLOCK_SIZE) {
@@ -2913,12 +2900,34 @@ bool CBlock::SignBlock(CWallet& wallet, int64_t nFees)
     if (IsProofOfStake())
         return true;
 
+    int nStakeHeight;
+    int64_t nParentPastTimeLimit;
+    int64_t nParentBlockTime;
+    {
+        LOCK(cs_main);
+        map<uint256, CBlockIndex*>::const_iterator mi = mapBlockIndex.find(hashPrevBlock);
+        if (mi == mapBlockIndex.end() || !mi->second)
+            return false;
+        nStakeHeight = mi->second->nHeight + 1;
+        nParentPastTimeLimit = mi->second->GetPastTimeLimit();
+        nParentBlockTime = mi->second->GetBlockTime();
+    }
+
     static int64_t nLastCoinStakeSearchTime = GetAdjustedTime(); // startup timestamp
 
     CKey key;
     CTransaction txCoinStake;
 
     txCoinStake.nTime &= ~STAKE_TIMESTAMP_MASK;
+
+    int64_t nMinStakeTime = nParentPastTimeLimit + 1;
+    if (nStakeHeight >= VELOCITY_TOGGLE) {
+        nMinStakeTime = std::max(nMinStakeTime, nParentBlockTime + BLOCK_SPACING_MIN);
+        if ((int64_t)txCoinStake.nTime < nMinStakeTime ||
+            (int64_t)txCoinStake.nTime > std::min(GetTime(), GetAdjustedTime()) + BLOCK_SPACING_MIN) {
+            return false;
+        }
+    }
 
     int64_t nSearchTime = txCoinStake.nTime; // search to current time
 
@@ -2927,13 +2936,13 @@ bool CBlock::SignBlock(CWallet& wallet, int64_t nFees)
         int64_t nSearchInterval = 1;
         if (wallet.CreateCoinStake(wallet, nBits, nSearchInterval, nFees, txCoinStake, key))
         {
-            if (txCoinStake.nTime >= pindexBest->GetPastTimeLimit()+1)
+            if ((int64_t)txCoinStake.nTime >= nMinStakeTime)
             {
                 // Include per-block entropy after the required height prefix so
                 // simultaneous PoS blocks cannot share a coinbase TXID.
                 const uint256 hashCoinbaseNonce = GetRandHash();
                 vtx[0].vin[0].scriptSig =
-                    (CScript() << (pindexBest->nHeight + 1) << hashCoinbaseNonce) + COINBASE_FLAGS;
+                    (CScript() << nStakeHeight << hashCoinbaseNonce) + COINBASE_FLAGS;
 
                 // make sure coinstake would meet timestamp protocol
                 //    as it would be the same as the block timestamp
@@ -4568,21 +4577,19 @@ bool SyncSelectStart(CNode* pnodepeer) {
                     // TODO: add     || -demilocksync
                     // Ensure handling of demi and standard failover
                     //
-                    // Sync only if peer is a registered Demi-node
-                    // This is a limitation only of v0.7
+                    // Prefer a registered Demi-node when one is connected, but fall
+                    // back to standard P2P sync so the node does not stall if no
+                    // listed Demi-node is online.
                     if(fDemiPeerRelay(pnodepeer->addrName)) {
                         LogPrintf("Current peer is an acceptable Demi-node, downloading blocks!\n");
                         PushGetBlocks(pnodepeer, pindexBest, uint256(0));
                         return true;
+                    } else if(startDemiSync()) {
+                        LogPrintf("Syncing started with Demi-node scan and connect!\n");
+                        return true;
                     } else {
-                        if(!startDemiSync()) {
-                            pnodeSync = NULL;
-                            return false;
-                            // LogPrintf("Current peers are not suitable for sync relay, waiting for other connections...\n");
-                        } else {
-                            LogPrintf("Syncing started with Demi-node scan and connect!\n");
-                            return true;
-                        }
+                        PushGetBlocks(pnodepeer, pindexBest, uint256(0));
+                        return true;
                     }
                 }
             }

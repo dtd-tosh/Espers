@@ -162,21 +162,10 @@ void UpdateDemiConfigFile()
 
 void UpdateRegisteredDemi(std::string peerReadAddr, bool fAddDemi, bool fHaveDemi)
 {
-    std::vector<std::string> vecTempDemiList = vecRegisteredDemiNodes;
-    unsigned int vecLoopList = 0;
-
-    // Check if adding initial value
-    if (vecTempDemiList.empty()) {
-        // Add Demi-Node to registered vector list
-        vecRegisteredDemiNodes.push_back(peerReadAddr);
-        fHaveDemi = false;
-        return;
-    }
-
     // Search Registered Demi-node list
-    for(std::vector<std::string>::iterator it = vecTempDemiList.begin(); it != vecTempDemiList.end();) {
+    for(std::vector<std::string>::iterator it = vecRegisteredDemiNodes.begin(); it != vecRegisteredDemiNodes.end(); ++it) {
         // Check for match
-        if(peerReadAddr == vecTempDemiList.at(vecLoopList)) {
+        if(peerReadAddr == *it) {
             if (!fAddDemi) {
                 // Remove registered Demi-node from list
                 vecRegisteredDemiNodes.erase(it);
@@ -184,9 +173,6 @@ void UpdateRegisteredDemi(std::string peerReadAddr, bool fAddDemi, bool fHaveDem
             fHaveDemi = true;
             return;
         }
-        // Move up per round
-        vecLoopList ++;
-         ++it;
     }
 
     // If adding, we do so now
@@ -200,24 +186,10 @@ void UpdateRegisteredDemi(std::string peerReadAddr, bool fAddDemi, bool fHaveDem
 
 void UpdateSeenDemi(std::string peerReadAddr, bool fAddDemi, bool fHaveDemi)
 {
-    std::vector<std::string> vecTempDemiList = vecSeenDemiNodes;
-    unsigned int vecLoopList = 0;
-
-    // Check if adding initial value
-    if (vecTempDemiList.empty()) {
-        // Do not add a remove Demi request
-        if (fAddDemi) {
-            // Add Demi-Node to seen vector list
-            vecSeenDemiNodes.push_back(peerReadAddr);
-        }
-        fHaveDemi = false;
-        return;
-    }
-
     // Search Seen Demi-node list
-    for(std::vector<std::string>::iterator it = vecTempDemiList.begin(); it != vecTempDemiList.end();) {
+    for(std::vector<std::string>::iterator it = vecSeenDemiNodes.begin(); it != vecSeenDemiNodes.end(); ++it) {
         // Check for match
-        if(peerReadAddr == vecTempDemiList.at(vecLoopList)) {
+        if(peerReadAddr == *it) {
             if (!fAddDemi) {
                 // Remove seen Demi-node from list
                 vecSeenDemiNodes.erase(it);
@@ -225,9 +197,6 @@ void UpdateSeenDemi(std::string peerReadAddr, bool fAddDemi, bool fHaveDemi)
             fHaveDemi = true;
             return;
         }
-        // Move up per round
-        vecLoopList ++;
-         ++it;
     }
 
     // If adding, we do so now

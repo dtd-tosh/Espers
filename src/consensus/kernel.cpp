@@ -290,6 +290,42 @@ bool CheckStakeKernelHash(CBlockIndex* pindexPrev, unsigned int nBits, const CBl
     return true;
 }
 
+static bool FindPrevTxInSideBranch(const CBlockIndex* pindexPrev, const COutPoint& prevout,
+                                   CTransaction& txPrevOut, CBlock& blockOut, CTxIndex& txindexOut)
+{
+    if (!pindexPrev)
+        return false;
+
+    const int nMaxScan = std::max(BLOCK_REORG_THRESHOLD, BLOCK_REORG_MAX_DEPTH) + 512;
+    int nScanned = 0;
+    for (const CBlockIndex* pindex = pindexPrev; pindex && !pindex->IsInMainChain(); pindex = pindex->pprev)
+    {
+        if (++nScanned > nMaxScan)
+            break;
+
+        CBlock block;
+        if (!block.ReadFromDisk(pindex, true))
+            continue;
+
+        unsigned int nTxPos = pindex->nBlockPos + ::GetSerializeSize(CBlock(), SER_DISK, CLIENT_VERSION)
+                              - (2 * GetSizeOfCompactSize(0)) + GetSizeOfCompactSize(block.vtx.size());
+        BOOST_FOREACH(const CTransaction& btx, block.vtx)
+        {
+            if (btx.GetHash() == prevout.hash)
+            {
+                if (prevout.n >= btx.vout.size())
+                    return false;
+                txPrevOut = btx;
+                blockOut = block;
+                txindexOut = CTxIndex(CDiskTxPos(pindex->nFile, pindex->nBlockPos, nTxPos), btx.vout.size());
+                return true;
+            }
+            nTxPos += ::GetSerializeSize(btx, SER_DISK, CLIENT_VERSION);
+        }
+    }
+    return false;
+}
+
 // Check kernel hash target and coinstake signature
 bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned int nBits, uint256& hashProofOfStake, uint256& targetProofOfStake)
 {
@@ -299,21 +335,36 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
     // Kernel (input 0) must match the stake hash target per coin age (nBits)
     const CTxIn& txin = tx.vin[0];
 
-    // First try finding the previous transaction in database
+    // First try finding the previous transaction on the candidate side branch
+    // (if pindexPrev is not on the active main chain), otherwise fall back to
+    // the active main-chain txindex database.
     CTxDB txdb("r");
     CTransaction txPrev;
     CTxIndex txindex;
-    if (!txPrev.ReadFromDisk(txdb, txin.prevout, txindex))
-        return tx.DoS(1, error("CheckProofOfStake() : INFO: read txPrev failed"));  // previous transaction not in main chain, may occur during initial download
+    CBlock block;
+    bool fFoundTxPrev = false;
+
+    if (pindexPrev && !pindexPrev->IsInMainChain())
+    {
+        fFoundTxPrev = FindPrevTxInSideBranch(pindexPrev, txin.prevout, txPrev, block, txindex);
+    }
+
+    if (!fFoundTxPrev)
+    {
+        if (!txPrev.ReadFromDisk(txdb, txin.prevout, txindex))
+            return tx.DoS(1, error("CheckProofOfStake() : INFO: read txPrev failed"));  // previous transaction not in main chain, may occur during initial download
+
+        // Read block header
+        if (!block.ReadFromDisk(txindex.pos.nFile, txindex.pos.nBlockPos, false))
+            return fDebug? error("CheckProofOfStake() : read block failed") : false; // unable to read block of previous transaction
+    }
+
+    if (txin.prevout.n >= txPrev.vout.size())
+        return tx.DoS(100, error("CheckProofOfStake() : prevout.n out of range"));
 
     // Verify signature
     if (!VerifySignature(txPrev, tx, 0, SCRIPT_VERIFY_NONE, 0))
         return tx.DoS(100, error("CheckProofOfStake() : VerifySignature failed on coinstake %s", tx.GetHash().ToString()));
-
-    // Read block header
-    CBlock block;
-    if (!block.ReadFromDisk(txindex.pos.nFile, txindex.pos.nBlockPos, false))
-        return fDebug? error("CheckProofOfStake() : read block failed") : false; // unable to read block of previous transaction
 
     // Min age requirement
     if (IsProtocolV3(tx.nTime))

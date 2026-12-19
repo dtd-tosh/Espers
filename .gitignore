@@ -10,6 +10,7 @@ src/build.h
 *.orig
 *.o
 *.patch
+tools/stratum/pool_state.sqlite3*
 .Espers
 #compilation and Qt preprocessor part
 *.qm

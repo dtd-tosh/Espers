@@ -196,6 +196,8 @@ unsigned int PeercoinDiff(const CBlockIndex* pindexLast, bool fProofOfStake)
 
     // ppcoin: target change every block
     // ppcoin: retarget with exponential moving toward target spacing
+    if (Params().TargetSpacing() <= 0)
+        return bnTargetLimit.GetCompact();
     bnNew.SetCompact(pindexPrev->nBits);
     int64_t nInterval = Params().TargetTimespan() / Params().TargetSpacing();
     bnNew *= ((nInterval - 1) * Params().TargetSpacing() + nActualSpacing + nActualSpacing);

@@ -201,6 +201,7 @@ public:
         assert(hashGenesisBlock == hashRegNetGenesisBlock);
         // Regtest mode doesn't have any DNS seeds.
         vSeeds.clear();
+        nTargetSpacing = 60;
         // Pubkey Alias System fee address
         strPASfeeAddress = "";
     }

@@ -4161,6 +4161,14 @@ bool static ProcessMessage(CNode* pfrom, string strCommand, CDataStream& vRecv, 
                 LogPrintf("ProcessMessage(): Failed to trigger sync select and start \n");
             }
         }
+    } else if (strCommand == "version" && !fImporting && !fReindex &&
+               !pfrom->fClient && !pfrom->fOneShot && !pfrom->fDisconnect &&
+               pfrom->fSuccessfullyConnected &&
+               pfrom->nStartingHeight > nBestHeight &&
+               (pfrom->nVersion < NOBLKS_VERSION_START || pfrom->nVersion >= NOBLKS_VERSION_END)) {
+        // Peer advertises a taller chain than our current tip: request its blocks
+        // even if another peer is currently designated as pnodeSync.
+        PushGetBlocks(pfrom, pindexBest, uint256(0));
     }
 
 

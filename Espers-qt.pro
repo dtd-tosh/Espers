@@ -1,6 +1,6 @@
 TEMPLATE = app
 TARGET = Espers-fractal-qt
-VERSION = 0.8.9.2
+VERSION = 0.8.9.3
 INCLUDEPATH += src src/json src/qt
 QT += core gui network
 DEFINES += ENABLE_WALLET

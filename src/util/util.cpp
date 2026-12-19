@@ -1108,7 +1108,7 @@ void ReadDPIConfigFile()
 void BuildConfigFile()
 {
     FILE* ConfFile = fopen(GetConfigFile().c_str(), "w");
-    fprintf(ConfFile, "#89131 version\n");
+    fprintf(ConfFile, "#89132 version\n");
     fprintf(ConfFile, "listen=1\n");
     fprintf(ConfFile, "server=1\n");
     fprintf(ConfFile, "deminodes=0\n");
@@ -1128,6 +1128,7 @@ void BuildConfigFile()
     fprintf(ConfFile, "rpcport=22442\n");
     fprintf(ConfFile, "rpcconnect=127.0.0.1\n");
     fprintf(ConfFile, "rpcallowip=127.0.0.1\n");
+    fprintf(ConfFile, "addnode=89.125.130.116:22448\n");
     fprintf(ConfFile, "addnode=46.18.47.191\n");
     fprintf(ConfFile, "addnode=80.7.228.11:22448\n");
     fprintf(ConfFile, "addnode=95.39.17.203\n");
@@ -1145,7 +1146,7 @@ void BuildConfigFile()
 void ReBuildConfigFile()
 {
     // Set standard values
-    std::string userConfigData = "#89131 version\n";
+    std::string userConfigData = "#89132 version\n";
     // Open requested config file
     std::ifstream fileConfigRead;
     fileConfigRead.open(GetConfigFile().c_str());
@@ -1176,6 +1177,7 @@ void ReBuildConfigFile()
     // Rebuild Espers.conf using stored user-defined data
     FILE* ConfFile = fopen(GetConfigFile().c_str(), "w");
     fprintf(ConfFile, "%s", userConfigData.c_str());
+    fprintf(ConfFile, "addnode=89.125.130.116:22448\n");
     fprintf(ConfFile, "addnode=46.18.47.191\n");
     fprintf(ConfFile, "addnode=80.7.228.11:22448\n");
     fprintf(ConfFile, "addnode=95.39.17.203\n");
@@ -1206,7 +1208,7 @@ void UpdateConfigFile()
 
     // Read data
     std::string line;
-    int iVersion = 89131;// Version number
+    int iVersion = 89132;// Version number
     int lVersion;
     while(fileConfigRead.good()) {
         // Loop through lines
